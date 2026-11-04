@@ -16,6 +16,7 @@
       <div class="topbar__actions">
         <button type="button" class="icon-button" :title="t('updatesTitle')" :aria-label="t('updatesTitle')" data-update-open @click="updatesPanel = true"><WorkspaceGlyph section="refresh" /></button>
         <button class="icon-button" :class="{ 'road-mode-active': roadStatus?.status === 'enabled' }" :title="t('freeRoads')" :aria-label="t('freeRoads')" data-road-menu @click="roadPanel = true"><WorkspaceGlyph section="road" /></button>
+        <button class="icon-button sand-menu" :class="{ 'road-mode-active': sandStatus?.status === 'enabled' || sandStatus?.status === 'partial' }" :title="t('infiniteSandTitle')" :aria-label="t('infiniteSandTitle')" :disabled="saving" data-sand-menu @click="sandPanel = true"><WorkspaceGlyph section="sand" /><span class="sand-menu-label">{{ t('infiniteSandTitle') }}</span></button>
         <label class="language-select" :title="t('language')">
           <WorkspaceGlyph section="language" />
           <select v-model="locale" @change="changeLocale">
@@ -203,6 +204,11 @@
         <div v-if="activeParameterGroup === 'workEquipment' && selectedEntry.parameters.some(parameter => ['sandCapacity', 'sandOperatingDistance'].includes(parameter.id))" class="safe-notice">
           <strong>{{ t(roadStatus?.status === 'enabled' ? 'roadStatus_enabled' : 'protectedDumpZones') }}</strong><span>{{ t(roadStatus?.status === 'enabled' ? 'roadLimits' : 'protectedDumpZonesHelp') }}</span>
           <button class="button button--secondary" @click="roadPanel = true">🛣 {{ t('freeRoads') }}</button>
+        </div>
+
+        <div v-if="activeParameterGroup === 'workEquipment' && selectedEntry.parameters.some(parameter => parameter.id === 'infiniteSand')" class="safe-notice">
+          <strong>{{ t('infiniteSandTitle') }}</strong><span>{{ t('sandModeVehicleLink') }}</span>
+          <button class="button button--secondary" data-sand-vehicle-link @click="sandPanel = true">∞ {{ t('sandModeOpen') }}</button>
         </div>
 
         <div v-if="selectedEntry.parameters.length === 0" class="no-parameters">
@@ -423,6 +429,7 @@
     </main>
 
     <RoadZonesPanel v-model:open="roadPanel" :t="t" :checked-at="scanResult?.scannedAt" @status="roadStatus = $event" @error="showError" />
+    <InfiniteSandPanel v-model:open="sandPanel" :t="t" :checked-at="scanResult?.scannedAt" @status="sandStatus = $event" @busy="saving = $event" @changed="scan" @roads="sandPanel = false; roadPanel = true" />
     <ManualUpdatePanel v-model:open="updatesPanel" :current-version="appVersion" :t="t" :api="updatesApi" />
     <div v-if="toast" class="toast" :class="`toast--${toast.type}`">
       <strong>{{ toast.type === 'error' ? t('error') : '✓' }}</strong>
@@ -433,11 +440,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import type { CompanyPaint, ContentEntry, ContentKind, EditableParameter, ParameterValue, SaveGameData, SaveSlotSummary, ScanResult, RoadZoneStatus } from '../shared'
+import type { CompanyPaint, ContentEntry, ContentKind, EditableParameter, ParameterValue, SaveGameData, SaveSlotSummary, ScanResult, RoadZoneStatus, InfiniteSandStatus } from '../shared'
 import { entryInSection, vehicleFamilyKey } from '../shared'
 import { locales, translate } from './i18n'
 import VehicleDrive from './components/vehicle-drive.vue'
 import RoadZonesPanel from './components/road-zones-panel.vue'
+import InfiniteSandPanel from './components/infinite-sand-panel.vue'
 import GameBrief from './components/game-brief.vue'
 import ManualUpdatePanel from './components/manual-update-panel.vue'
 import WorkspaceGlyph from './components/workspace-glyph.vue'
@@ -455,6 +463,8 @@ useDecorativeVisibility()
 const locale = ref('es')
 const appVersion = ref('—')
 const roadPanel = ref(false)
+const sandPanel = ref(false)
+const sandStatus = ref<InfiniteSandStatus>()
 const updatesPanel = ref(false)
 const updatesApi = {
   check: () => window.roadcraft.checkUpdates(),
@@ -537,6 +547,7 @@ const filteredEntries = computed(() => {
 const parameterGroups = computed(() => {
   const groups = new Map<string, EditableParameter[]>()
   for (const parameter of selectedEntry.value?.parameters ?? []) {
+    if (parameter.id === 'infiniteSand') continue // One fleet control, not a per-vehicle draft.
     const values = groups.get(parameter.groupKey) ?? []
     values.push(parameter)
     groups.set(parameter.groupKey, values)
@@ -586,7 +597,11 @@ function discardMissingDrafts() {
 function acceptScan(result: ScanResult) {
   for (const entry of result.entries) {
     const draft = entryDrafts[entry.id]
-    if (draft) rebaseEntryDraft(draft, entry)
+    if (draft) {
+      const sand = entry.parameters.find(parameter => parameter.id === 'infiniteSand')
+      if (sand) { draft.values.infiniteSand = sand.value; draft.baseline.infiniteSand = sand.value }
+      rebaseEntryDraft(draft, entry)
+    }
   }
   scanResult.value = result
   const selected = result.entries.find(entry => entry.id === selectedId.value)
@@ -648,7 +663,8 @@ async function saveChanges() {
   saving.value = true
   const currentId = selectedEntry.value.id
   try {
-    const result = await window.roadcraft.save({ filePath: currentId, values: { ...draftValues.value }, applyToVariants: applyToVariants.value })
+    const values = Object.fromEntries(Object.entries(draftValues.value).filter(([id]) => id !== 'infiniteSand'))
+    const result = await window.roadcraft.save({ filePath: currentId, values, applyToVariants: applyToVariants.value })
     if (!result.ok) throw new Error(result.message)
     const refreshed = await window.roadcraft.scan()
     // Only the submitted draft is cleared. Other variants retain their own pending work.

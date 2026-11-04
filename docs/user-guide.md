@@ -40,6 +40,7 @@ La vinculación de familias es una función distinta: permite consultar variante
 
 ## Arena y carreteras
 
+- **Arena infinita**: abre el botón ∞ de la barra superior, junto a **Carreteras libres**, y elige **Activar en todos los volquetes**. El panel indica cuántas configuraciones compatibles están activadas. Cierra el juego para aplicar o restaurar y reinícialo después. Carga algo de arena una vez y mantén la caja levantada para descargar de forma continua; bájala para detenerlo. **Desactivar y restaurar** recupera solo los controladores de arena originales, conservando capacidad, motor y otros ajustes. Las activaciones y respaldos de 0.10.4 se conservan. El usuario confirmó su funcionamiento en partida.
 - **Carga de arena**: toneladas donde existe `prop_load_volume.volumeMass`; recomendaciones +5%, +10% y +20%, dentro del rango preventivo 75%–125% del original. Más carga puede afectar la física.
 - **Ancho de trabajo**: hasta 1.000 m en equipos compatibles, sin escalar el modelo. No equivale a la capacidad de carga.
 - **Suministro del ZikZ**: hasta 10.000 m; sincroniza las distancias compatibles de acceso y detección del recurso. No convierte el ancho físico de descarga en 10 km ni garantiza cubrir todo mapa.

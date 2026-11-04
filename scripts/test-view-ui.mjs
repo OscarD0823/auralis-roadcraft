@@ -13,6 +13,7 @@ import { testRoadZonesUI } from './test-road-zones-ui.mjs'
 import { testConsoleDesign } from './test-console-design.mjs'
 import { testOptionalUpdates } from './test-optional-updates-ui.mjs'
 import { testEntryDrafts } from './test-entry-drafts-ui.mjs'
+import { testInfiniteSandUI } from './test-infinite-sand-ui.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url))), output = process.env.ROADCRAFT_QA_OUTPUT ?? join(root, 'out', 'qa-ui'), port = 9335
 await mkdir(output, { recursive: true })
 // Preserve this isolated cache across Vite builds; never use the user's settings.
@@ -72,6 +73,10 @@ try {
   assert.equal(nativeWindow.Visible,true,'Application loaded but its Windows window stayed hidden')
   assert.equal(nativeWindow.Title,'Auralis RoadCraft Studio')
   assert.equal((await evaluate('window.roadcraft.getSettings()')).version,JSON.parse(await readFile(join(root,'package.json'),'utf8')).version,'Running app is not the version being distributed')
+  if(process.env.ROADCRAFT_INFINITE_SAND_ONLY==='1'){
+    const sand=await testInfiniteSandUI({evaluate,call,wait,output})
+    assert.deepEqual(errors,[]);console.log(JSON.stringify({nativeWindow,sand,errors},null,2));return
+  }
   const projectLinks=await testProjectLinks({evaluate,call,output,repository:'roadcraft'})
   const consoleDesign=await testConsoleDesign({evaluate,call,output,game:'roadcraft'})
   await testOptionalUpdates({evaluate,call,output})

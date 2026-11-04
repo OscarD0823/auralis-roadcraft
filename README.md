@@ -25,6 +25,7 @@ En la [última versión publicada](https://github.com/OscarD0823/auralis-roadcra
 - Ver el modelo local en un panel lateral mientras editas motor, transmisión, suspensión, dirección y equipo de trabajo por grupos.
 - Consultar valores originales, rangos protegidos y niveles **Poco / Medio / Alto**, con copias de seguridad y restauración.
 - Ajustar carga de arena, ancho funcional de trabajo y suministro del ZikZ hasta 10 km cuando la configuración del vehículo lo admite.
+- Activar arena infinita para todos los volquetes compatibles desde el botón ∞ de la barra superior, con respaldo y restauración; comprobado en partida por el usuario.
 - Usar **Carreteras libres** con confirmación y respaldo, sin eliminar los permisos obligatorios del camión.
 - Compartir ajustes entre apariciones del mismo archivo en Vehículos, Logística y Modificados, y vincular variantes compatibles de una familia.
 - Editar una partida **CompleteSave**, localizar perfiles y usar su pintura de empresa en la previsualización compatible.

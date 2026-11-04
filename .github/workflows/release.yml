@@ -54,6 +54,9 @@ jobs:
       - name: Validar carga de arena, copia y restauración
         run: npm run test:sand
 
+      - name: Validar arena infinita, control general y migración
+        run: npm run test:infinite-sand
+
       - name: Validar variantes vinculadas y controles de arena
         run: npm run test:linked-work
 
@@ -72,10 +75,20 @@ jobs:
       - name: Validar animación y fases de construcción
         run: npm run test:journey
 
+      - name: Preparar notas de la versión
+        shell: pwsh
+        run: |
+          $releaseVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($releaseVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Versión de publicación no válida.' }
+          $releaseNotesPath = "docs/releases/$releaseVersion.md"
+          if (-not (Test-Path -LiteralPath $releaseNotesPath)) { throw 'Faltan las notas de la versión.' }
+          "RELEASE_NOTES=$releaseNotesPath" >> $env:GITHUB_ENV
+
       - name: Publicar archivos
         uses: softprops/action-gh-release@v3
         with:
           name: Auralis RoadCraft Studio ${{ github.ref_name }} · BETA
+          body_path: ${{ env.RELEASE_NOTES }}
           generate_release_notes: true
           files: |
             out/make/squirrel.windows/x64/*.exe

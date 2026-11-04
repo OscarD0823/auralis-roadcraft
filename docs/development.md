@@ -40,6 +40,7 @@ npm run test:drafts
 npm run test:logistics
 npm run test:roads
 npm run test:linked-work
+npm run test:infinite-sand
 ```
 
 Para cambios visuales existen `npm run test:ui` y las pruebas específicas de `package.json`. Revisa las salidas y los modelos afectados; no edites automáticamente los archivos reales del juego para ejecutar pruebas.

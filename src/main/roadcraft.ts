@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import type { ContentEntry, ContentKind, EditableParameter, OperationResult, ParameterKind, ParameterValue, SaveGameChanges, SaveGameData, SavePayload, SaveSlotSummary, ScanResult, VehiclePreviewAsset, PreviewMaterial, RoadZoneStatus } from '../shared'
+import type { ContentEntry, ContentKind, EditableParameter, OperationResult, ParameterKind, ParameterValue, SaveGameChanges, SaveGameData, SavePayload, SaveSlotSummary, ScanResult, VehiclePreviewAsset, PreviewMaterial, RoadZoneStatus, InfiniteSandStatus } from '../shared'
 import { vehicleFamilyKey } from '../shared'
 import { applySaveGameChanges, createSaveGameData, decodeCompleteSave, encodeCompleteSave } from './save-game'
 import { readMatchingBinaryEntries, readMatchingTextEntries, replaceTextEntries, type TextArchiveEntry } from './zip-package'
@@ -17,6 +17,7 @@ import { previewAssembly, previewMobility } from './preview-assembly'
 import { readLogisticsCatalog, type LogisticsCatalog } from './logistics-catalog'
 import { ROAD_ZONE_CLASS, freeRoadZoneClass, validRoadZoneSnapshot, type RoadZoneSnapshot } from './road-zones'
 import { translate } from '../renderer/i18n'
+import { createInfiniteSandSnapshot, infiniteSandEnabled, setInfiniteSand, supportsInfiniteSand, type InfiniteSandSnapshot } from './infinite-sand'
 
 interface PackageBackupState {
   backupPath: string
@@ -35,6 +36,7 @@ interface StudioSettings {
   editedAt: Record<string, number>
   packageBackups: Record<string, PackageBackupState>
   roadZoneSnapshots: Record<string, RoadZoneSnapshot>
+  infiniteSandSnapshots: Record<string, InfiniteSandSnapshot>
 }
 
 export interface ParameterSpec {
@@ -308,6 +310,10 @@ export const PAK_TRUCK_PARAMETERS: ParameterSpec[] = [
     factors: [1.05, 1.1, 1.2], safeFactors: [0.75, 1.25]
   },
   {
+    id: 'infiniteSand', path: ['properties', 'prop_load_volume_controller'], field: 'fakeSandConsumption',
+    labelKey: 'infiniteSand', helpKey: 'infiniteSandHelp', groupKey: 'workEquipment', kind: 'boolean'
+  },
+  {
     id: 'dumpWorkWidth', path: ['properties', 'prop_road_plan_worker', 'loadVolumeSettings'], field: 'radius',
     labelKey: 'dumpWorkWidth', groupKey: 'workEquipment', unit: 'm', factors: [1.5, 2.5, 4],
     safeFactors: [0.9, 1.12], absoluteRange: [0.5, 1000], displayScale: 2
@@ -347,7 +353,8 @@ export class RoadCraftService {
     originalLinkedValues: {},
     editedAt: {},
     packageBackups: {},
-    roadZoneSnapshots: {}
+    roadZoneSnapshots: {},
+    infiniteSandSnapshots: {}
   }
   private catalog = new Map<string, CatalogItem>()
   private changingFiles = false
@@ -366,7 +373,8 @@ export class RoadCraftService {
         originalLinkedValues: stored.originalLinkedValues ?? {},
         editedAt: stored.editedAt ?? {},
         packageBackups: stored.packageBackups ?? {},
-        roadZoneSnapshots: stored.roadZoneSnapshots ?? {}
+        roadZoneSnapshots: stored.roadZoneSnapshots ?? {},
+        infiniteSandSnapshots: stored.infiniteSandSnapshots ?? {}
       }
     } catch {
       await this.persistSettings()
@@ -451,6 +459,98 @@ export class RoadCraftService {
       this.settings.packageBackups[path].lastWrittenSignature = await this.fileSignature(path)
       await this.persistSettings()
       return { ok: true, backupPath: snapshot.backupPath }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    } finally { this.changingFiles = false }
+  }
+
+  private async infiniteSandSources() {
+    const path = resolve(this.getBasePackagePath())
+    const entries = await readMatchingTextEntries(path, name => {
+      const stem = BASE_VEHICLE_PATTERN.exec(name)?.[1]
+      return !!stem && !stem.startsWith('auto_base_') && !/(?:^|_)ai(?:_|$)/i.test(stem)
+    })
+    const sources = entries.filter(entry => supportsInfiniteSand(entry.content))
+    if (!sources.length) throw new Error('No se encontraron volquetes compatibles en esta instalación.')
+    if (new Set(sources.map(entry => entry.entryName)).size !== sources.length) throw new Error('El paquete contiene una configuración duplicada.')
+    return { path, sources }
+  }
+
+  async getInfiniteSandStatus(): Promise<InfiniteSandStatus> {
+    try {
+      const { path, sources } = await this.infiniteSandSources()
+      const compatibleCount = sources.length
+      const enabledCount = sources.filter(entry => infiniteSandEnabled(entry.content)).length
+      const backupPath = this.settings.packageBackups[path]?.backupPath
+      try {
+        for (const entry of sources) {
+          const id = `pak:${path}::${entry.entryName}`
+          const snapshot = this.settings.infiniteSandSnapshots[id]
+          if (snapshot) setInfiniteSand(entry.content, false, snapshot) // Validate without writing.
+          else if (infiniteSandEnabled(entry.content)) throw new Error('Hay un volquete con arena infinita sin su respaldo original en este perfil. No se sobrescribirá.')
+        }
+      } catch (error) {
+        return { status: 'conflict', compatibleCount, enabledCount, backupPath, message: error instanceof Error ? error.message : String(error) }
+      }
+      return { status: enabledCount === 0 ? 'standard' : enabledCount === compatibleCount ? 'enabled' : 'partial', compatibleCount, enabledCount, backupPath }
+    } catch (error) {
+      return { status: 'unavailable', compatibleCount: 0, enabledCount: 0, message: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** One verified ZIP swap for every compatible player dump truck. */
+  async setInfiniteSandForAll(enabled: boolean): Promise<OperationResult> {
+    if (typeof enabled !== 'boolean') return { ok: false, message: 'El modo solicitado no es válido.' }
+    if (this.changingFiles) return { ok: false, message: 'Espera a que termine la edición actual.' }
+    this.changingFiles = true
+    try {
+      const path = resolve(this.getBasePackagePath())
+      const signature = await this.fileSignature(path)
+      const { sources } = await this.infiniteSandSources()
+      const plans: Array<{ id: string; entryName: string; source: string; snapshot: InfiniteSandSnapshot }> = []
+      const ownedIds: string[] = []
+      for (const entry of sources) {
+        const id = `pak:${path}::${entry.entryName}`
+        let snapshot = this.settings.infiniteSandSnapshots[id]
+        const active = infiniteSandEnabled(entry.content)
+        if (snapshot) { setInfiniteSand(entry.content, false, snapshot); ownedIds.push(id) }
+        else if (active) throw new Error('Falta el respaldo original de un volquete activo. No se guardó ningún cambio.')
+        if (active === enabled) continue
+        if (enabled) snapshot = createInfiniteSandSnapshot(entry.content)
+        const source = setInfiniteSand(entry.content, enabled, snapshot)
+        plans.push({ id, entryName: entry.entryName, source, snapshot: snapshot! })
+      }
+      if (plans.length) {
+        await this.assertGameIsClosed()
+        await this.ensurePackageBackup(path)
+        const snapshots = this.settings.infiniteSandSnapshots
+        this.settings.infiniteSandSnapshots = { ...snapshots, ...Object.fromEntries(plans.map(plan => [plan.id, plan.snapshot])) }
+        try { await this.persistSettings() } catch (error) { this.settings.infiniteSandSnapshots = snapshots; throw error }
+        await this.assertGameIsClosed()
+        if (await this.fileSignature(path) !== signature) throw new Error('El paquete cambió durante la operación. No se guardó ningún volquete.')
+        await replaceTextEntries(path, new Map(plans.map(plan => [plan.entryName, plan.source])))
+        await this.invalidatePackageCache(path)
+        this.settings.packageBackups[path].lastWrittenSignature = await this.fileSignature(path)
+      }
+      if (enabled) {
+        for (const plan of plans) {
+          this.settings.originalValues[plan.id] = { ...this.settings.originalValues[plan.id], infiniteSand: false }
+          this.settings.editedAt[plan.id] = Date.now()
+        }
+      } else {
+        for (const id of ownedIds) {
+          delete this.settings.infiniteSandSnapshots[id]
+          const originals = this.settings.originalValues[id]
+          if (originals) {
+            delete originals.infiniteSand
+            if (!Object.keys(originals).length) { delete this.settings.originalValues[id]; delete this.settings.editedAt[id] }
+          }
+          const linked = this.settings.originalLinkedValues[id]
+          if (linked) { delete linked.infiniteSand; if (!Object.keys(linked).length) delete this.settings.originalLinkedValues[id] }
+        }
+      }
+      await this.persistSettings()
+      return { ok: true, affectedIds: plans.map(plan => plan.id), backupPath: this.settings.packageBackups[path]?.backupPath }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     } finally { this.changingFiles = false }
@@ -682,6 +782,9 @@ export class RoadCraftService {
             throw new Error(`El cambio supera el rango permitido de ${target.entry.name}. No se guardó ninguna variante.`)
           }
           if (value === parameter.value) continue
+          if (id === 'infiniteSand' && value === true) {
+            this.settings.infiniteSandSnapshots[target.entry.id] = createInfiniteSandSnapshot(source)
+          }
           originals[id] ??= parameter.original
           if (!linkedOriginals[id]) {
             linkedOriginals[id] = {}
@@ -690,12 +793,15 @@ export class RoadCraftService {
               if (original !== undefined) linkedOriginals[id][this.linkedKey(linkedSpec)] = original
             }
           }
-          source = this.replaceParameterValue(source, spec, value)
+          source = this.replaceParameterValue(source, spec, value, target.entry.id)
           source = this.replaceLinkedParameterValues(source, spec, value)
           changed = true
         }
         if (changed) plans.push({ item: target, source, originals, linkedOriginals })
       }
+      // Persist the exact controller before changing a package, so an interrupted
+      // activation can still be reversed after restarting the editor.
+      if (plans.length && 'infiniteSand' in changes) await this.persistSettings()
       await this.writeTargetSources(plans, sourceSignature)
       for (const plan of plans) {
         this.settings.originalValues[plan.item.entry.id] = plan.originals
@@ -718,16 +824,19 @@ export class RoadCraftService {
     try {
       const item = this.catalog.get(itemId)
       if (!item || !this.isTrustedItem(item)) throw new Error('Vuelve a analizar la biblioteca antes de restaurar.')
-      const items = this.editTargets(item, applyToVariants).filter(target => this.settings.originalValues[target.entry.id])
+      const items = this.editTargets(item, applyToVariants).filter(target => this.settings.originalValues[target.entry.id]
+        || this.settings.infiniteSandSnapshots[target.entry.id])
       if (!items.length) return { ok: true, affectedIds: [] }
       const sourceSignature = await this.fileSignature(item.sourcePath)
       const sources = await this.readTargetSources(items)
       const plans = items.map(target => {
         let source = sources.get(target.entry.id)!
-        for (const [parameterId, originalValue] of Object.entries(this.settings.originalValues[target.entry.id])) {
+        const originals = { ...this.settings.originalValues[target.entry.id] }
+        if (this.settings.infiniteSandSnapshots[target.entry.id]) originals.infiniteSand = false
+        for (const [parameterId, originalValue] of Object.entries(originals)) {
           const spec = target.specs.get(parameterId)
           if (!spec) throw new Error('Falta un ajuste original. Vuelve a buscar contenido antes de restaurar.')
-          source = this.replaceParameterValue(source, spec, originalValue)
+          source = this.replaceParameterValue(source, spec, originalValue, target.entry.id)
           const linkedOriginals = this.settings.originalLinkedValues[target.entry.id]?.[parameterId]
           for (const linkedSpec of this.linkedSpecs(spec)) {
             const linkedOriginal = linkedOriginals ? linkedOriginals[this.linkedKey(linkedSpec)] : originalValue
@@ -743,6 +852,7 @@ export class RoadCraftService {
         delete this.settings.originalValues[target.entry.id]
         delete this.settings.originalLinkedValues[target.entry.id]
         delete this.settings.editedAt[target.entry.id]
+        delete this.settings.infiniteSandSnapshots[target.entry.id]
       }
       await this.persistSettings()
       await this.scan()
@@ -1077,7 +1187,8 @@ export class RoadCraftService {
       const current = this.readParameterValue(source, spec)
       if (current === undefined) continue
 
-      const original = storedOriginals[spec.id] ?? current
+      const original = storedOriginals[spec.id]
+        ?? (spec.id === 'infiniteSand' && this.settings.infiniteSandSnapshots[itemId] ? false : current)
       const parameter: EditableParameter = {
         id: spec.id,
         labelKey: spec.labelKey,
@@ -1139,6 +1250,7 @@ export class RoadCraftService {
   }
 
   private readParameterValue(source: string, spec: ParameterSpec): ParameterValue | undefined {
+    if (spec.id === 'infiniteSand') return supportsInfiniteSand(source) ? infiniteSandEnabled(source) : undefined
     const range = this.findNestedRange(source, spec.path)
     if (range.end <= range.start) return
 
@@ -1167,7 +1279,10 @@ export class RoadCraftService {
     return match?.[1]
   }
 
-  private replaceParameterValue(source: string, spec: ParameterSpec, value: ParameterValue) {
+  private replaceParameterValue(source: string, spec: ParameterSpec, value: ParameterValue, itemId?: string) {
+    if (spec.id === 'infiniteSand') {
+      return setInfiniteSand(source, value === true, itemId ? this.settings.infiniteSandSnapshots[itemId] : undefined)
+    }
     const range = this.findNestedRange(source, spec.path)
     const segment = source.slice(range.start, range.end)
     const kind = spec.kind ?? 'number'

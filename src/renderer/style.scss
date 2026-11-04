@@ -253,6 +253,9 @@ button { cursor: pointer; }
 }
 
 .road-mode-active { border-color: #f97316 !important; background: #7c3d15 !important; }
+.sand-menu { width: auto !important; min-width: 38px; display: flex; align-items: center; gap: 7px; padding-inline: 10px !important; }
+.sand-menu-label { font-size: 12px; white-space: nowrap; }
+@media (max-width: 1100px) { .sand-menu-label { display: none; } }
 
 .tool-button {
   display: grid;

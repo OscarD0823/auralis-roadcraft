@@ -1,7 +1,7 @@
 {
   "name": "roadcraft-studio",
   "productName": "Auralis RoadCraft Studio",
-  "version": "0.10.3",
+  "version": "0.10.5",
   "description": "Editor visual y seguro para vehículos, tráilers, convoyes logísticos y partidas de RoadCraft.",
   "main": ".vite/build/index.cjs",
   "author": {
@@ -34,6 +34,8 @@
     "test:drafts": "tsx scripts/test-entry-drafts.ts",
     "test:drafts-ui": "cross-env ROADCRAFT_DRAFTS_ONLY=1 node scripts/test-view-ui.mjs",
     "test:sand": "esbuild scripts/test-sand-capacity.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-sand-capacity.cjs && electron .vite/test-sand-capacity.cjs",
+    "test:infinite-sand": "esbuild scripts/test-infinite-sand.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-infinite-sand.cjs && electron .vite/test-infinite-sand.cjs && esbuild scripts/test-infinite-sand-all.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-infinite-sand-all.cjs && electron .vite/test-infinite-sand-all.cjs",
+    "test:infinite-sand-ui": "cross-env ROADCRAFT_INFINITE_SAND_ONLY=1 node scripts/test-view-ui.mjs",
     "test:linked-work": "esbuild scripts/test-linked-work.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-linked-work.cjs && electron .vite/test-linked-work.cjs",
     "test:roads": "esbuild scripts/test-road-zones.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-road-zones.cjs && electron .vite/test-road-zones.cjs",
     "test:roads-ui": "cross-env ROADCRAFT_ROADS_ONLY=1 node scripts/test-view-ui.mjs",
