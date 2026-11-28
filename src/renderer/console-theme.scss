@@ -133,9 +133,12 @@ button, input { accent-color: #f3bd64; }
 }
 @media (max-width: 760px) {
   .app-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: 58px 54px minmax(0, 1fr); }
-  .app-frame .topbar { padding-inline: 10px; }
+  .app-frame .topbar { padding-inline: 10px; gap: 8px; }
   .app-frame .brand__copy > strong { font-size: 12px; }
-  .app-frame .topbar { gap: 8px; }
+  .app-frame .topbar__actions { gap: 4px; }
+  .app-frame .topbar__actions .icon-button { width: 34px; height: 34px; }
+  .app-frame .topbar__actions .language-select { height: 34px; padding-inline: 6px; }
+  .app-frame .topbar__actions .language-select select { max-width: 96px; }
   .workspace-identity { flex-basis: 128px; max-width: 128px; gap: 0; }
   .workspace-identity .workspace-journey { flex-basis: 128px; width: 128px; height: 34px; }
   .app-frame .workspace-nav { grid-column: 1; grid-row: 2; flex-direction: row; padding: 6px 8px; gap: 6px; border-bottom: 1px solid var(--border); }
