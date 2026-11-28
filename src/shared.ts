@@ -97,6 +97,19 @@ export interface InfiniteSandStatus {
   backupPath?: string
 }
 
+export interface GameplayModes {
+  quarryRadius: number | null
+  freeRecoveryTokens: boolean
+  engineWhileRolled: boolean
+}
+
+export interface GameplayStatus {
+  modes?: GameplayModes
+  originalQuarryRadius?: number
+  backupPath?: string
+  message?: string
+}
+
 /** Same chassis, not same brand. Base/mission copies stay out of linked edits. */
 export function vehicleFamilyKey(entry: Pick<ContentEntry, 'internalName' | 'kind' | 'sourceType' | 'access'>): string | undefined {
   if (entry.sourceType !== 'pak' || entry.access?.baseVariant || entry.access?.logistics?.length
@@ -147,6 +160,8 @@ export interface SaveGameData {
   companyCustomization?: CompanyCustomization
   trucks: SaveTruckState[]
   maps: SaveMapState[]
+  savedVehicleMapIds?: string[]
+  lastPlayedMapId?: string
 }
 
 export interface CompanyCustomization {
@@ -171,6 +186,35 @@ export interface SaveGameChanges {
   companyName: string
   trucks: SaveTruckState[]
   maps: SaveMapState[]
+}
+
+export interface WorldPosition {
+  x: number
+  y: number
+  z: number
+}
+
+export interface SavedVehicle {
+  uid: string
+  name: string
+  position: WorldPosition
+  active: boolean
+  rolled: boolean
+}
+
+export interface SavedMapVehicles {
+  vehicles: SavedVehicle[]
+  revision: string
+}
+
+export type SavedVehicleAction = { kind: 'right' } | { kind: 'teleport'; position: WorldPosition }
+
+export interface SavedVehicleChange {
+  filePath: string
+  mapId: string
+  uid: string
+  revision: string
+  action: SavedVehicleAction
 }
 
 export interface PreviewMaterial {
@@ -213,6 +257,8 @@ export interface RoadCraftApi {
   setFreeRoads(enabled: boolean): Promise<OperationResult>
   getInfiniteSandStatus(): Promise<InfiniteSandStatus>
   setInfiniteSandForAll(enabled: boolean): Promise<OperationResult>
+  getGameplayStatus(): Promise<GameplayStatus>
+  setGameplayModes(modes: GameplayModes): Promise<OperationResult>
   openProjectLink(link: import('./project-links').ProjectLink): Promise<void>
   getPreview(id: string, companyMaterial?: string): Promise<VehiclePreviewAsset | undefined>
   getCompanyPaint(material: string): Promise<CompanyPaint | undefined>
@@ -230,4 +276,6 @@ export interface RoadCraftApi {
   chooseSaveGame(): Promise<SaveGameData | undefined>
   readSaveGame(filePath: string): Promise<SaveGameData>
   writeSaveGame(changes: SaveGameChanges): Promise<OperationResult>
+  readSavedVehicles(filePath: string, mapId: string): Promise<SavedMapVehicles>
+  moveSavedVehicle(change: SavedVehicleChange): Promise<OperationResult>
 }

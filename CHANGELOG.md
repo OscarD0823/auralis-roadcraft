@@ -2,7 +2,11 @@
 
 [Portada](README.md) · [Documentación](docs/README.md) · [Última descarga](https://github.com/OscarD0823/auralis-roadcraft/releases/latest)
 
-## Versión actual: 0.10.5
+## Versión 0.10.6
+
+**Opciones de partida**, junto a **Arena infinita**, permite ampliar las canteras, recuperar vehículos sin gastar fichas y aplazar el bloqueo del motor por vuelco. En **Posición de los vehículos** puedes enderezar o trasladar un vehículo con RoadCraft cerrado.
+
+## Versión publicada 0.10.5
 
 Arena infinita desde un panel general junto a Carreteras libres: activa o restaura todos los volquetes compatibles con una sola operación. Conserva los ajustes y respaldos de la versión local 0.10.4. El usuario confirmó el vertido continuo en partida.
 
@@ -12,6 +16,7 @@ Actualización Auralis con el logo original, enlaces vigentes y recuperación lo
 
 ## Notas disponibles
 
+- [0.10.6](docs/releases/0.10.6.md)
 - [0.10.5](docs/releases/0.10.5.md)
 - [0.10.4](docs/releases/0.10.4.md)
 - [0.10.3](docs/releases/0.10.3.md)

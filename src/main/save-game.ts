@@ -13,10 +13,13 @@ const RESOURCE_INDEX = {
 
 type JsonRecord = Record<string, unknown>
 
-export interface DecodedCompleteSave {
+interface SaveContainer {
   header: Buffer
-  document: JsonRecord
   trailingData: Buffer
+}
+
+export interface DecodedCompleteSave extends SaveContainer {
+  document: JsonRecord
 }
 
 export interface SaveFileIdentity {
@@ -26,46 +29,46 @@ export interface SaveFileIdentity {
   modifiedAt: number
 }
 
-export function decodeCompleteSave(content: Buffer): DecodedCompleteSave {
+export function decodeSaveContainer(content: Buffer, label: string): SaveContainer & { raw: Buffer } {
   if (content.length < HEADER_LENGTH + 8) {
-    throw new Error('El archivo CompleteSave está incompleto.')
+    throw new Error(`El archivo ${label} está incompleto.`)
   }
 
   const totalCompressedSize = content.readUInt32LE(4)
   const totalUncompressedSize = content.readUInt32LE(12)
   const payloadEnd = HEADER_LENGTH + totalCompressedSize
   if (totalCompressedSize < 8 || payloadEnd > content.length) {
-    throw new Error('El tamaño del contenido comprimido de CompleteSave no es válido.')
+    throw new Error(`El tamaño del contenido comprimido de ${label} no es válido.`)
   }
 
   const payload = content.subarray(HEADER_LENGTH, payloadEnd)
   const expectedHash = content.subarray(20, 52).toString('ascii').toLowerCase()
   const actualHash = createHash('md5').update(payload).digest('hex')
   if (!/^[a-f0-9]{32}$/.test(expectedHash) || expectedHash !== actualHash) {
-    throw new Error('La firma de CompleteSave no coincide. El archivo puede estar dañado o abierto por el juego.')
+    throw new Error(`La firma de ${label} no coincide. El archivo puede estar dañado o abierto por el juego.`)
   }
 
   const chunks: Buffer[] = []
   let offset = 0
   let uncompressedLength = 0
   while (offset < payload.length) {
-    if (offset + 8 > payload.length) throw new Error('CompleteSave contiene un bloque incompleto.')
+    if (offset + 8 > payload.length) throw new Error(`${label} contiene un bloque incompleto.`)
     const expectedBlockSize = payload.readUInt32LE(offset)
     const compressedBlockSize = payload.readUInt32LE(offset + 4)
     const compressedStart = offset + 8
     const compressedEnd = compressedStart + compressedBlockSize
-    if (compressedBlockSize < 6 || compressedEnd > payload.length) {
-      throw new Error('CompleteSave contiene un bloque comprimido no válido.')
+    if (compressedBlockSize < 6 || compressedEnd > payload.length || expectedBlockSize > totalUncompressedSize - uncompressedLength) {
+      throw new Error(`${label} contiene un bloque comprimido no válido.`)
     }
 
     let block: Buffer
     try {
-      block = inflateSync(payload.subarray(compressedStart, compressedEnd))
+      block = inflateSync(payload.subarray(compressedStart, compressedEnd), { maxOutputLength: Math.max(1, expectedBlockSize) })
     } catch {
-      throw new Error('No se pudo descomprimir CompleteSave. Comprueba que elegiste una partida de RoadCraft.')
+      throw new Error(`No se pudo descomprimir ${label}. Comprueba que elegiste una partida de RoadCraft.`)
     }
     if (block.length !== expectedBlockSize) {
-      throw new Error('El tamaño descomprimido de un bloque de CompleteSave no coincide.')
+      throw new Error(`El tamaño descomprimido de un bloque de ${label} no coincide.`)
     }
     chunks.push(block)
     uncompressedLength += block.length
@@ -73,12 +76,21 @@ export function decodeCompleteSave(content: Buffer): DecodedCompleteSave {
   }
 
   if (uncompressedLength !== totalUncompressedSize) {
-    throw new Error('El tamaño descomprimido de CompleteSave no coincide con su cabecera.')
+    throw new Error(`El tamaño descomprimido de ${label} no coincide con su cabecera.`)
   }
 
+  return {
+    header: Buffer.from(content.subarray(0, HEADER_LENGTH)),
+    raw: Buffer.concat(chunks, uncompressedLength),
+    trailingData: Buffer.from(content.subarray(payloadEnd))
+  }
+}
+
+export function decodeCompleteSave(content: Buffer): DecodedCompleteSave {
+  const { header, raw, trailingData } = decodeSaveContainer(content, 'CompleteSave')
   let document: unknown
   try {
-    document = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    document = JSON.parse(raw.toString('utf8'))
   } catch {
     throw new Error('El contenido de CompleteSave no contiene datos JSON válidos.')
   }
@@ -86,24 +98,28 @@ export function decodeCompleteSave(content: Buffer): DecodedCompleteSave {
     throw new Error('CompleteSave no contiene la sección SslValue esperada por RoadCraft.')
   }
 
-  return {
-    header: Buffer.from(content.subarray(0, HEADER_LENGTH)),
-    document,
-    trailingData: Buffer.from(content.subarray(payloadEnd))
-  }
+  return { header, document, trailingData }
 }
 
 export function encodeCompleteSave(decoded: DecodedCompleteSave, document: JsonRecord): Buffer {
   if (!isRecord(document.SslValue)) throw new Error('No se puede guardar una partida sin SslValue.')
-  const raw = Buffer.from(JSON.stringify(document), 'utf8')
-  const compressed = deflateSync(raw)
-  const payload = Buffer.allocUnsafe(8 + compressed.length)
-  payload.writeUInt32LE(raw.length, 0)
-  payload.writeUInt32LE(compressed.length, 4)
-  compressed.copy(payload, 8)
+  return encodeSaveContainer(decoded, Buffer.from(JSON.stringify(document), 'utf8'))
+}
+
+export function encodeSaveContainer(decoded: SaveContainer, raw: Buffer, blockSize = raw.length): Buffer {
+  const blocks: Buffer[] = []
+  for (let start = 0; start < raw.length; start += blockSize) {
+    const block = raw.subarray(start, start + blockSize)
+    const compressed = deflateSync(block)
+    const sizes = Buffer.allocUnsafe(8)
+    sizes.writeUInt32LE(block.length, 0)
+    sizes.writeUInt32LE(compressed.length, 4)
+    blocks.push(sizes, compressed)
+  }
+  const payload = Buffer.concat(blocks)
 
   const header = Buffer.from(decoded.header)
-  if (header.length !== HEADER_LENGTH) throw new Error('La cabecera original de CompleteSave no es válida.')
+  if (header.length !== HEADER_LENGTH) throw new Error('La cabecera original de la partida no es válida.')
   header.writeUInt32LE(payload.length, 4)
   header.writeUInt32LE(raw.length, 12)
   header.write(createHash('md5').update(payload).digest('hex'), 20, 32, 'ascii')
@@ -161,7 +177,9 @@ export function createSaveGameData(decoded: DecodedCompleteSave, identity: SaveF
     companyName: typeof root.companyName === 'string' ? root.companyName : '',
     companyCustomization: readCompanyCustomization(root),
     trucks,
-    maps
+    maps,
+    savedVehicleMapIds: Object.keys(asRecord(root.trucks)).sort(),
+    lastPlayedMapId: typeof root.lastLoadedLevel === 'string' ? root.lastLoadedLevel : undefined
   }
 }
 
@@ -214,7 +232,7 @@ export function applySaveGameChanges(decoded: DecodedCompleteSave, changes: Save
   const resourcesByMap = asRecord(root.fobsResources)
   for (const [id, map] of requestedMaps) {
     progress[id] = safeInteger(map.progress, 0, 100, `progreso de ${id}`)
-    recoveryCoins[id] = safeInteger(map.recoveryCoins, 0, 9_999, `combustible de ${id}`)
+    recoveryCoins[id] = safeInteger(map.recoveryCoins, -1, 9_999, `fichas de recuperación de ${id}`)
     const resourceEntry = { ...asRecord(resourcesByMap[id]) }
     const values = numberArray(resourceEntry.resources)
     while (values.length < 8) values.push(0)

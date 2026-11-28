@@ -1,7 +1,7 @@
 {
   "name": "roadcraft-studio",
   "productName": "Auralis RoadCraft Studio",
-  "version": "0.10.5",
+  "version": "0.10.6",
   "description": "Editor visual y seguro para vehículos, tráilers, convoyes logísticos y partidas de RoadCraft.",
   "main": ".vite/build/index.cjs",
   "author": {
@@ -20,7 +20,7 @@
     "test:icons": "electron scripts/generate-icon.cjs --check",
     "start": "electron-forge start",
     "check": "tsc --noEmit && vue-tsc --noEmit",
-    "test": "tsx scripts/test-zip-package.ts && tsx scripts/test-save-game.ts && tsx scripts/test-images.ts && esbuild scripts/test-work-equipment.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-work-equipment.cjs && electron .vite/test-work-equipment.cjs",
+    "test": "tsx scripts/test-zip-package.ts && tsx scripts/test-save-game.ts && tsx scripts/test-gameplay.ts && tsx scripts/test-images.ts && esbuild scripts/test-work-equipment.ts --bundle --platform=node --format=cjs --external:electron --outfile=.vite/test-work-equipment.cjs && electron .vite/test-work-equipment.cjs",
     "test:save": "tsx scripts/test-save-game.ts",
     "test:preview": "esbuild scripts/test-preview.ts --bundle --platform=node --format=esm --outfile=.vite/test-preview.mjs && node .vite/test-preview.mjs",
     "test:tpl": "tsx scripts/test-tpl.ts",

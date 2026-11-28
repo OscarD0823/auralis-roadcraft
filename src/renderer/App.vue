@@ -17,6 +17,7 @@
         <button type="button" class="icon-button" :title="t('updatesTitle')" :aria-label="t('updatesTitle')" data-update-open @click="updatesPanel = true"><WorkspaceGlyph section="refresh" /></button>
         <button class="icon-button" :class="{ 'road-mode-active': roadStatus?.status === 'enabled' }" :title="t('freeRoads')" :aria-label="t('freeRoads')" data-road-menu @click="roadPanel = true"><WorkspaceGlyph section="road" /></button>
         <button class="icon-button sand-menu" :class="{ 'road-mode-active': sandStatus?.status === 'enabled' || sandStatus?.status === 'partial' }" :title="t('infiniteSandTitle')" :aria-label="t('infiniteSandTitle')" :disabled="saving" data-sand-menu @click="sandPanel = true"><WorkspaceGlyph section="sand" /><span class="sand-menu-label">{{ t('infiniteSandTitle') }}</span></button>
+        <button type="button" class="icon-button" :title="t('gameplayTitle')" :aria-label="t('gameplayTitle')" :disabled="saving" data-gameplay-menu @click="gameplayPanel = true"><WorkspaceGlyph section="tools" /></button>
         <label class="language-select" :title="t('language')">
           <WorkspaceGlyph section="language" />
           <select v-model="locale" @change="changeLocale">
@@ -340,6 +341,7 @@
             <button :class="{ active: saveSection === 'stats' }" @click="saveSection = 'stats'">◎ {{ t('playerStats') }}</button>
             <button :class="{ active: saveSection === 'trucks' }" @click="saveSection = 'trucks'">◰ {{ t('saveTrucks') }} <small>{{ saveDraft.trucks.length }}</small></button>
             <button :class="{ active: saveSection === 'maps' }" @click="saveSection = 'maps'">⌖ {{ t('mapsResources') }} <small>{{ saveDraft.maps.length }}</small></button>
+            <button :class="{ active: saveSection === 'positions' }" data-position-tab @click="saveSection = 'positions'">↗ {{ t('savedVehiclePositions') }}</button>
           </nav>
 
           <div class="save-editor__body">
@@ -388,6 +390,8 @@
               <div v-else class="center-state"><p>{{ t('noTrucksInSave') }}</p></div>
             </section>
 
+            <SavedVehiclePositions v-else-if="saveSection === 'positions'" :key="saveDraft.filePath" :save="saveDraft" :t="t" :label="humanizeId" />
+
             <section v-else class="save-list-panel">
               <div class="save-panel-toolbar">
                 <strong>{{ t('mapsResourcesHelp') }}</strong>
@@ -398,7 +402,7 @@
                 <table class="maps-table">
                   <thead><tr>
                     <th>{{ t('map') }}</th><th>{{ t('unlocked') }}</th><th>{{ t('completed') }}</th><th>{{ t('progress') }}</th>
-                    <th>{{ t('fuelCoins') }}</th><th>{{ t('logs') }}</th><th>{{ t('steelBeams') }}</th><th>{{ t('concreteSlabs') }}</th><th>{{ t('steelPipes') }}</th>
+                    <th>{{ t('recoveryCoins') }}</th><th>{{ t('logs') }}</th><th>{{ t('steelBeams') }}</th><th>{{ t('concreteSlabs') }}</th><th>{{ t('steelPipes') }}</th>
                   </tr></thead>
                   <tbody>
                     <tr v-for="map in saveDraft.maps" :key="map.id">
@@ -406,7 +410,7 @@
                       <td><input v-model="map.unlocked" type="checkbox"></td>
                       <td><input v-model="map.completed" type="checkbox"></td>
                       <td><input v-model.number="map.progress" type="number" min="0" max="100"></td>
-                      <td><input v-model.number="map.recoveryCoins" type="number" min="0" max="9999"></td>
+                      <td><span v-if="map.recoveryCoins === -1">∞</span><input v-else v-model.number="map.recoveryCoins" type="number" min="0" max="9999"></td>
                       <td><input v-model.number="map.resources.logs" type="number" min="0" max="999999"></td>
                       <td><input v-model.number="map.resources.steelBeams" type="number" min="0" max="999999"></td>
                       <td><input v-model.number="map.resources.concreteSlabs" type="number" min="0" max="9999"></td>
@@ -418,7 +422,7 @@
             </section>
           </div>
 
-          <footer class="save-editor__footer">
+          <footer v-if="saveSection !== 'positions'" class="save-editor__footer">
             <span>🛡 {{ t('closeGameBeforeSaving') }}</span>
             <button class="button button--primary" :disabled="saveWriting" @click="saveSaveGame">
               {{ saveWriting ? t('savingSaveGame') : t('saveGameChanges') }}
@@ -430,6 +434,7 @@
 
     <RoadZonesPanel v-model:open="roadPanel" :t="t" :checked-at="scanResult?.scannedAt" @status="roadStatus = $event" @error="showError" />
     <InfiniteSandPanel v-model:open="sandPanel" :t="t" :checked-at="scanResult?.scannedAt" @status="sandStatus = $event" @busy="saving = $event" @changed="scan" @roads="sandPanel = false; roadPanel = true" />
+    <GameplayPanel v-model:open="gameplayPanel" :t="t" @busy="saving = $event" @positions="openSavedVehiclePositions" />
     <ManualUpdatePanel v-model:open="updatesPanel" :current-version="appVersion" :t="t" :api="updatesApi" />
     <div v-if="toast" class="toast" :class="`toast--${toast.type}`">
       <strong>{{ toast.type === 'error' ? t('error') : '✓' }}</strong>
@@ -446,6 +451,8 @@ import { locales, translate } from './i18n'
 import VehicleDrive from './components/vehicle-drive.vue'
 import RoadZonesPanel from './components/road-zones-panel.vue'
 import InfiniteSandPanel from './components/infinite-sand-panel.vue'
+import GameplayPanel from './components/gameplay-panel.vue'
+import SavedVehiclePositions from './components/saved-vehicle-positions.vue'
 import GameBrief from './components/game-brief.vue'
 import ManualUpdatePanel from './components/manual-update-panel.vue'
 import WorkspaceGlyph from './components/workspace-glyph.vue'
@@ -456,7 +463,7 @@ import { createEntryDraft, hasPendingChanges, rebaseEntryDraft, type EntryDraft 
 import {readRecovery,writeRecovery,matchingSaveDraft,type Recovery} from './recovery'
 
 type View = 'all' | 'truck' | 'trailer' | 'ai' | 'modified' | 'other' | 'save'
-type SaveSection = 'stats' | 'trucks' | 'maps'
+type SaveSection = 'stats' | 'trucks' | 'maps' | 'positions'
 
 const iconUrl = new URL('../assets/app-icon.png', import.meta.url).href
 useDecorativeVisibility()
@@ -464,6 +471,7 @@ const locale = ref('es')
 const appVersion = ref('—')
 const roadPanel = ref(false)
 const sandPanel = ref(false)
+const gameplayPanel = ref(false)
 const sandStatus = ref<InfiniteSandStatus>()
 const updatesPanel = ref(false)
 const updatesApi = {
@@ -736,6 +744,13 @@ async function refreshSaveSlots() {
   }
 }
 
+async function openSavedVehiclePositions() {
+  view.value = 'save'
+  selectedId.value = undefined
+  saveSection.value = 'positions'
+  if (!saveDraft.value) await refreshSaveSlots()
+}
+
 async function chooseSaveFile() {
   saveLoading.value = true
   try {
@@ -763,7 +778,11 @@ async function loadSaveFile(filePath: string, showLoader = true) {
   try {
     const current=await window.roadcraft.readSaveGame(filePath)
     const restored=matchingSaveDraft(current,recovered.save)
-    saveDraft.value = structuredClone(restored??current)
+    saveDraft.value = structuredClone(restored ? {
+      ...restored,
+      savedVehicleMapIds: current.savedVehicleMapIds,
+      lastPlayedMapId: current.lastPlayedMapId
+    } : current)
     if(restored){recovered.save=undefined;recoveryMessage.value='Borrador recuperado. Revisa y pulsa Guardar para aplicarlo al juego.'}
     else if(recovered.save?.filePath===filePath)recoveryMessage.value='La partida cambió fuera del editor; no se aplicó el borrador anterior.'
   } catch (error) {

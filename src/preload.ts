@@ -9,6 +9,8 @@ const api: RoadCraftApi = {
   setFreeRoads: enabled => ipcRenderer.invoke('roadcraft:free-roads', enabled),
   getInfiniteSandStatus: () => ipcRenderer.invoke('roadcraft:infinite-sand-status'),
   setInfiniteSandForAll: enabled => ipcRenderer.invoke('roadcraft:infinite-sand-all', enabled),
+  getGameplayStatus: () => ipcRenderer.invoke('roadcraft:gameplay-status'),
+  setGameplayModes: modes => ipcRenderer.invoke('roadcraft:gameplay-modes', modes),
   openProjectLink: link => ipcRenderer.invoke('roadcraft:open-project-link', link),
   getPreview: (id: string, companyMaterial?: string) => ipcRenderer.invoke('roadcraft:get-preview', id, companyMaterial),
   getCompanyPaint: (material: string) => ipcRenderer.invoke('roadcraft:get-company-paint', material),
@@ -25,7 +27,9 @@ const api: RoadCraftApi = {
   findSaveGames: () => ipcRenderer.invoke('roadcraft:find-save-games'),
   chooseSaveGame: () => ipcRenderer.invoke('roadcraft:choose-save-game'),
   readSaveGame: (filePath: string) => ipcRenderer.invoke('roadcraft:read-save-game', filePath),
-  writeSaveGame: (changes: SaveGameChanges) => ipcRenderer.invoke('roadcraft:write-save-game', changes)
+  writeSaveGame: (changes: SaveGameChanges) => ipcRenderer.invoke('roadcraft:write-save-game', changes),
+  readSavedVehicles: (filePath, mapId) => ipcRenderer.invoke('roadcraft:read-saved-vehicles', filePath, mapId),
+  moveSavedVehicle: change => ipcRenderer.invoke('roadcraft:move-saved-vehicle', change)
 }
 
 contextBridge.exposeInMainWorld('roadcraft', api)

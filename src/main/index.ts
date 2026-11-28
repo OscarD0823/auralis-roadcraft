@@ -4,7 +4,7 @@ import { ManualUpdates } from '../manual-updates'
 import squirrelStartup from 'electron-squirrel-startup'
 import { join, resolve } from 'node:path'
 import { mkdirSync } from 'node:fs'
-import type { SaveGameChanges, SavePayload } from '../shared'
+import type { GameplayModes, SavedVehicleChange, SaveGameChanges, SavePayload } from '../shared'
 import { RoadCraftService } from './roadcraft'
 
 const currentDir = __dirname
@@ -64,6 +64,8 @@ function registerHandlers(service: RoadCraftService) {
   ipcMain.handle('roadcraft:free-roads', (_event, enabled: boolean) => service.setFreeRoads(enabled))
   ipcMain.handle('roadcraft:infinite-sand-status', () => service.getInfiniteSandStatus())
   ipcMain.handle('roadcraft:infinite-sand-all', (_event, enabled: boolean) => service.setInfiniteSandForAll(enabled))
+  ipcMain.handle('roadcraft:gameplay-status', () => service.getGameplayStatus())
+  ipcMain.handle('roadcraft:gameplay-modes', (_event, modes: GameplayModes) => service.setGameplayModes(modes))
   ipcMain.handle('roadcraft:open-project-link', (_event, link: unknown) => shell.openExternal(projectLinkUrl(link)))
   ipcMain.handle('roadcraft:get-preview', (_event, id: string, companyMaterial?: string) => service.getPreview(id, companyMaterial))
   ipcMain.handle('roadcraft:get-company-paint', (_event, material: string) => service.getCompanyPaint(material))
@@ -81,6 +83,8 @@ function registerHandlers(service: RoadCraftService) {
   ipcMain.handle('roadcraft:choose-save-game', () => service.chooseSaveGame())
   ipcMain.handle('roadcraft:read-save-game', (_event, filePath: string) => service.readSaveGame(filePath))
   ipcMain.handle('roadcraft:write-save-game', (_event, changes: SaveGameChanges) => service.writeSaveGame(changes))
+  ipcMain.handle('roadcraft:read-saved-vehicles', (_event, filePath: string, mapId: string) => service.readSavedVehicles(filePath, mapId))
+  ipcMain.handle('roadcraft:move-saved-vehicle', (_event, change: SavedVehicleChange) => service.moveSavedVehicle(change))
 }
 
 async function createWindow() {

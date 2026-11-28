@@ -102,7 +102,7 @@ export async function replaceTextEntry(
 }
 
 /** Verify every replacement before the single archive swap; no half-edited family. */
-export async function replaceTextEntries(archivePath: string, replacements: ReadonlyMap<string, string>) {
+export async function replaceTextEntries(archivePath: string, replacements: ReadonlyMap<string, string>, beforeSwap?: () => Promise<void>) {
   if (!replacements.size) return
   const temporaryPath = join(dirname(archivePath), `.roadcraft-studio-${randomUUID()}.tmp`)
   const rollbackPath = join(dirname(archivePath), `.roadcraft-studio-${randomUUID()}.rollback`)
@@ -157,6 +157,7 @@ export async function replaceTextEntries(archivePath: string, replacements: Read
       throw new Error('La verificación del paquete reconstruido no coincidió con el contenido guardado.')
     }
 
+    await beforeSwap?.()
     await rename(archivePath, rollbackPath)
     try {
       await rename(temporaryPath, archivePath)

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import type { ContentEntry, ContentKind, EditableParameter, OperationResult, ParameterKind, ParameterValue, SaveGameChanges, SaveGameData, SavePayload, SaveSlotSummary, ScanResult, VehiclePreviewAsset, PreviewMaterial, RoadZoneStatus, InfiniteSandStatus } from '../shared'
+import type { ContentEntry, ContentKind, EditableParameter, GameplayModes, GameplayStatus, OperationResult, ParameterKind, ParameterValue, SavedMapVehicles, SavedVehicleChange, SaveGameChanges, SaveGameData, SavePayload, SaveSlotSummary, ScanResult, VehiclePreviewAsset, PreviewMaterial, RoadZoneStatus, InfiniteSandStatus } from '../shared'
 import { vehicleFamilyKey } from '../shared'
 import { applySaveGameChanges, createSaveGameData, decodeCompleteSave, encodeCompleteSave } from './save-game'
 import { readMatchingBinaryEntries, readMatchingTextEntries, replaceTextEntries, type TextArchiveEntry } from './zip-package'
@@ -18,6 +18,8 @@ import { readLogisticsCatalog, type LogisticsCatalog } from './logistics-catalog
 import { ROAD_ZONE_CLASS, freeRoadZoneClass, validRoadZoneSnapshot, type RoadZoneSnapshot } from './road-zones'
 import { translate } from '../renderer/i18n'
 import { createInfiniteSandSnapshot, infiniteSandEnabled, setInfiniteSand, supportsInfiniteSand, type InfiniteSandSnapshot } from './infinite-sand'
+import { applyGameplayModes, currentGameplayModes, HARD_MODE_SETTINGS, originalQuarryRadius, sameGameplaySources, TRUCK_ORIENTATION, type GameplaySnapshot, type GameplaySources } from './gameplay-modes'
+import { activeSavedVehicle, isSavedMapId, moveMapVehicle, readMapVehicles } from './saved-vehicles'
 
 interface PackageBackupState {
   backupPath: string
@@ -37,6 +39,7 @@ interface StudioSettings {
   packageBackups: Record<string, PackageBackupState>
   roadZoneSnapshots: Record<string, RoadZoneSnapshot>
   infiniteSandSnapshots: Record<string, InfiniteSandSnapshot>
+  gameplaySnapshots: Record<string, GameplaySnapshot>
 }
 
 export interface ParameterSpec {
@@ -354,7 +357,8 @@ export class RoadCraftService {
     editedAt: {},
     packageBackups: {},
     roadZoneSnapshots: {},
-    infiniteSandSnapshots: {}
+    infiniteSandSnapshots: {},
+    gameplaySnapshots: {}
   }
   private catalog = new Map<string, CatalogItem>()
   private changingFiles = false
@@ -374,7 +378,8 @@ export class RoadCraftService {
         editedAt: stored.editedAt ?? {},
         packageBackups: stored.packageBackups ?? {},
         roadZoneSnapshots: stored.roadZoneSnapshots ?? {},
-        infiniteSandSnapshots: stored.infiniteSandSnapshots ?? {}
+        infiniteSandSnapshots: stored.infiniteSandSnapshots ?? {},
+        gameplaySnapshots: stored.gameplaySnapshots ?? {}
       }
     } catch {
       await this.persistSettings()
@@ -391,6 +396,69 @@ export class RoadCraftService {
       installPath: this.settings.installPath,
       locale: this.settings.locale,
       version: app.getVersion()
+    }
+  }
+
+  private async gameplaySources(path: string): Promise<GameplaySources> {
+    const sources = await readMatchingTextEntries(path, name => name === HARD_MODE_SETTINGS || name === TRUCK_ORIENTATION)
+    const difficulty = sources.find(entry => entry.entryName === HARD_MODE_SETTINGS)?.content
+    const orientation = sources.find(entry => entry.entryName === TRUCK_ORIENTATION)?.content
+    if (sources.length !== 2 || !difficulty || !orientation) throw new Error('Faltan los ajustes de juego o hay rutas duplicadas en el paquete.')
+    return { difficulty, orientation }
+  }
+
+  async getGameplayStatus(): Promise<GameplayStatus> {
+    try {
+      const path = resolve(this.getBasePackagePath())
+      const sources = await this.gameplaySources(path)
+      const snapshot = this.settings.gameplaySnapshots[path]
+      return {
+        modes: currentGameplayModes(sources, snapshot),
+        originalQuarryRadius: originalQuarryRadius((snapshot?.original ?? sources).difficulty),
+        backupPath: snapshot && this.settings.packageBackups[path]?.backupPath
+      }
+    } catch (error) {
+      return { message: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  async setGameplayModes(modes: GameplayModes): Promise<OperationResult> {
+    if (this.changingFiles) return { ok: false, message: 'Espera a que termine la edición actual.' }
+    this.changingFiles = true
+    try {
+      const path = resolve(this.getBasePackagePath())
+      const signature = await this.fileSignature(path)
+      const sources = await this.gameplaySources(path)
+      const previous = this.settings.gameplaySnapshots[path]
+      const before = currentGameplayModes(sources, previous)
+      const original = previous?.original ?? sources
+      const after = { quarryRadius: modes?.quarryRadius, freeRecoveryTokens: modes?.freeRecoveryTokens, engineWhileRolled: modes?.engineWhileRolled }
+      const target = applyGameplayModes(original, after)
+      if (sameGameplaySources(sources, target)) return { ok: true, backupPath: this.settings.packageBackups[path]?.backupPath }
+
+      await this.assertGameIsClosed()
+      await this.ensurePackageBackup(path)
+      const snapshots = this.settings.gameplaySnapshots
+      this.settings.gameplaySnapshots = { ...snapshots, [path]: { original, before, after } }
+      try { await this.persistSettings() } catch (error) { this.settings.gameplaySnapshots = snapshots; throw error }
+      const replacements = new Map<string, string>()
+      if (sources.difficulty !== target.difficulty) replacements.set(HARD_MODE_SETTINGS, target.difficulty)
+      if (sources.orientation !== target.orientation) replacements.set(TRUCK_ORIENTATION, target.orientation)
+      await replaceTextEntries(path, replacements, async () => {
+        await this.assertGameIsClosed()
+        if (await this.fileSignature(path) !== signature || !sameGameplaySources(await this.gameplaySources(path), sources)) {
+          throw new Error('El paquete cambió durante la operación. Vuelve a cargar su estado.')
+        }
+      })
+      await this.invalidatePackageCache(path)
+      const backup = this.settings.packageBackups[path]
+      backup.lastWrittenSignature = await this.fileSignature(path)
+      await this.persistSettings()
+      return { ok: true, backupPath: backup.backupPath }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    } finally {
+      this.changingFiles = false
     }
   }
 
@@ -1041,6 +1109,54 @@ export class RoadCraftService {
     }
   }
 
+  private async savedMapPath(filePath: string, mapId: string) {
+    if (typeof filePath !== 'string' || !isSavedMapId(mapId)) throw new Error('El mapa o la partida no son válidos.')
+    const normalized = resolve(filePath)
+    if (basename(normalized).toLowerCase() !== 'completesave' || !this.trustedSavePaths.has(normalized.toLowerCase())) {
+      throw new Error('Abre la partida en Studio antes de editar sus vehículos.')
+    }
+    const { document } = decodeCompleteSave(await readFile(normalized))
+    return { path: join(dirname(normalized), mapId), activeUid: activeSavedVehicle(document, mapId) }
+  }
+
+  async readSavedVehicles(filePath: string, mapId: string): Promise<SavedMapVehicles> {
+    const { path, activeUid } = await this.savedMapPath(filePath, mapId)
+    const content = await readFile(path)
+    return { vehicles: readMapVehicles(content, activeUid), revision: createHash('sha256').update(content).digest('hex') }
+  }
+
+  async moveSavedVehicle(change: SavedVehicleChange): Promise<OperationResult> {
+    if (this.changingFiles) return { ok: false, message: 'Espera a que termine la edición actual.' }
+    this.changingFiles = true
+    let temporary: string | undefined
+    let backupPath: string | undefined
+    try {
+      await this.assertGameIsClosed()
+      const { path } = await this.savedMapPath(change.filePath, change.mapId)
+      const original = await readFile(path)
+      if (createHash('sha256').update(original).digest('hex') !== change.revision) {
+        throw new Error('El mapa cambió desde la última lectura. Vuelve a cargar sus vehículos.')
+      }
+      const edited = moveMapVehicle(original, change.uid, change.action)
+      const name = `${path}.roadcraft-studio-${randomUUID()}`
+      temporary = `${name}.tmp`
+      await writeFile(temporary, edited, { flag: 'wx' })
+      if (!(await readFile(temporary)).equals(edited)) throw new Error('La copia editada del mapa no pasó la verificación.')
+      const backup = `${name}.bak`
+      await writeFile(backup, original, { flag: 'wx' })
+      backupPath = backup
+      await this.assertGameIsClosed()
+      if (!(await readFile(path)).equals(original)) throw new Error('El mapa cambió durante la operación. Vuelve a cargar sus vehículos.')
+      await rename(temporary, path)
+      return { ok: true, backupPath }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error), backupPath }
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => undefined)
+      this.changingFiles = false
+    }
+  }
+
   private async parseBroEntry(filePath: string, broRoot: string, images: string[], logistics: LogisticsCatalog = new Map()): Promise<CatalogItem> {
     const source = await readFile(filePath, 'utf8')
     const id = resolve(filePath)
@@ -1412,7 +1528,7 @@ export class RoadCraftService {
       windowsHide: true,
       encoding: 'utf8'
     })
-    if (/"(?:RoadCraft(?: - Retail)?|RoadCraft-Win64-Shipping)\.exe"/i.test(stdout)) {
+    if (/"(?:RoadCraft(?: - Retail| ModEditor)?|RoadCraft-Win64-Shipping)\.exe"/i.test(stdout)) {
       throw new Error('Cierra RoadCraft antes de guardar cambios.')
     }
   }
