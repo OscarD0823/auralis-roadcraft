@@ -1061,8 +1061,8 @@ export class RoadCraftService {
         throw new Error('Vuelve a buscar las partidas o selecciónala manualmente.')
       }
     }
-    const [content, fileStats] = await Promise.all([readFile(normalized), stat(normalized)])
-    const decoded = decodeCompleteSave(content)
+    const fileStats = await stat(normalized)
+    const decoded = decodeCompleteSave(await readFile(normalized))
     return createSaveGameData(decoded, {
       filePath: normalized,
       slotName: basename(dirname(normalized)),
@@ -1072,31 +1072,41 @@ export class RoadCraftService {
   }
 
   async writeSaveGame(changes: SaveGameChanges): Promise<OperationResult> {
+    if (this.changingFiles) return { ok: false, message: 'Espera a que termine la edición actual.' }
     const filePath = resolve(changes.filePath)
     const trustedKey = filePath.toLowerCase()
     let backupPath: string | undefined
-    const temporaryPath = join(dirname(filePath), `.CompleteSave.roadcraft-studio-${process.pid}.tmp`)
+    let replaced = false
+    const temporaryPath = join(dirname(filePath), `.CompleteSave.roadcraft-studio-${randomUUID()}.tmp`)
+    const staleSave = 'La partida cambió desde que la abriste. Vuelve a cargarla antes de guardar.'
 
+    this.changingFiles = true
     try {
       if (basename(filePath).toLowerCase() !== 'completesave' || !this.trustedSavePaths.has(trustedKey)) {
         throw new Error('La partida debe abrirse desde RoadCraft Studio antes de guardarla.')
       }
       await this.assertGameIsClosed()
-      const decoded = decodeCompleteSave(await readFile(filePath))
+      const original = await readFile(filePath)
+      if (changes.modifiedAt !== undefined && (await stat(filePath)).mtimeMs !== changes.modifiedAt) {
+        throw new Error(staleSave)
+      }
+      const decoded = decodeCompleteSave(original)
       const document = applySaveGameChanges(decoded, changes)
       const encoded = encodeCompleteSave(decoded, document)
       decodeCompleteSave(encoded)
 
       const timestamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-')
       backupPath = join(dirname(filePath), `CompleteSave.roadcraft-studio-${timestamp}.bak`)
-      await copyFile(filePath, backupPath)
-      await writeFile(temporaryPath, encoded)
+      await writeFile(backupPath, original, { flag: 'wx' })
+      await writeFile(temporaryPath, encoded, { flag: 'wx' })
       decodeCompleteSave(await readFile(temporaryPath))
+      if (!(await readFile(filePath)).equals(original)) throw new Error(staleSave)
       await rename(temporaryPath, filePath)
+      replaced = true
       decodeCompleteSave(await readFile(filePath))
       return { ok: true, backupPath }
     } catch (error) {
-      if (backupPath && existsSync(backupPath)) {
+      if (replaced && backupPath && existsSync(backupPath)) {
         try {
           decodeCompleteSave(await readFile(filePath))
         } catch {
@@ -1106,6 +1116,7 @@ export class RoadCraftService {
       return { ok: false, message: error instanceof Error ? error.message : String(error), backupPath }
     } finally {
       if (existsSync(temporaryPath)) await unlink(temporaryPath).catch(() => undefined)
+      this.changingFiles = false
     }
   }
 

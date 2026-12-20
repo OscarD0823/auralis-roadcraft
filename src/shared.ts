@@ -181,6 +181,7 @@ export interface CompanyPaint {
 
 export interface SaveGameChanges {
   filePath: string
+  modifiedAt?: number
   money: number
   xp: number
   companyName: string

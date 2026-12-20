@@ -4,12 +4,13 @@ import type { SaveGameChanges, SaveGameData, SaveMapState, SaveTruckState } from
 import { readCompanyCustomization } from './company-paint'
 
 const HEADER_LENGTH = 53
-const RESOURCE_INDEX = {
-  logs: 4,
-  steelBeams: 5,
-  concreteSlabs: 6,
-  steelPipes: 7
+const RESOURCE_FIELDS = {
+  logs: { index: 4, max: 999_999, label: 'troncos' },
+  steelBeams: { index: 5, max: 999_999, label: 'vigas' },
+  concreteSlabs: { index: 6, max: 9_999, label: 'losas' },
+  steelPipes: { index: 7, max: 999_999, label: 'tuberías' }
 } as const
+const RESOURCE_NAMES = Object.keys(RESOURCE_FIELDS) as Array<keyof typeof RESOURCE_FIELDS>
 
 type JsonRecord = Record<string, unknown>
 
@@ -128,14 +129,11 @@ export function encodeSaveContainer(decoded: SaveContainer, raw: Buffer, blockSi
 
 export function createSaveGameData(decoded: DecodedCompleteSave, identity: SaveFileIdentity): SaveGameData {
   const root = decoded.document.SslValue as JsonRecord
-  const locked = stringArray(root.lockedTrucks)
-  const unlockedByMap = recordOfStringArrays(root.unlockedTrucks)
-  const newUnlocked = stringArray(root.newUnlockedTrucks)
-  const unlockedIds = new Set([...Object.values(unlockedByMap).flat(), ...newUnlocked])
-  const truckIds = new Set([...locked, ...unlockedIds])
+  const { locked, unlocked, unlockedByMap } = readTruckUnlocks(root)
+  const truckIds = new Set([...locked, ...unlocked])
   const trucks: SaveTruckState[] = [...truckIds]
     .sort((a, b) => a.localeCompare(b))
-    .map(id => ({ id, unlocked: unlockedIds.has(id) && !locked.includes(id) }))
+    .map(id => ({ id, unlocked: unlocked.has(id) }))
 
   const unlockedLevels = new Set(stringArray(root.unlockedLevels))
   const completedLevels = new Set(stringArray(root.completedLevels))
@@ -154,7 +152,7 @@ export function createSaveGameData(decoded: DecodedCompleteSave, identity: SaveF
     .sort((a, b) => a.localeCompare(b))
     .map(id => {
       const resourceEntry = asRecord(resourcesByMap[id])
-      const resources = numberArray(resourceEntry.resources)
+      const resources = asArray(resourceEntry.resources)
       return {
         id,
         unlocked: unlockedLevels.has(id),
@@ -162,10 +160,10 @@ export function createSaveGameData(decoded: DecodedCompleteSave, identity: SaveF
         progress: integerOr(progress[id], 0),
         recoveryCoins: integerOr(recoveryCoins[id], 0),
         resources: {
-          logs: integerOr(resources[RESOURCE_INDEX.logs], 0),
-          steelBeams: integerOr(resources[RESOURCE_INDEX.steelBeams], 0),
-          concreteSlabs: integerOr(resources[RESOURCE_INDEX.concreteSlabs], 0),
-          steelPipes: integerOr(resources[RESOURCE_INDEX.steelPipes], 0)
+          logs: integerOr(resources[RESOURCE_FIELDS.logs.index], 0),
+          steelBeams: integerOr(resources[RESOURCE_FIELDS.steelBeams.index], 0),
+          concreteSlabs: integerOr(resources[RESOURCE_FIELDS.concreteSlabs.index], 0),
+          steelPipes: integerOr(resources[RESOURCE_FIELDS.steelPipes.index], 0)
         }
       }
     })
@@ -185,68 +183,110 @@ export function createSaveGameData(decoded: DecodedCompleteSave, identity: SaveF
 
 export function applySaveGameChanges(decoded: DecodedCompleteSave, changes: SaveGameChanges): JsonRecord {
   const root = decoded.document.SslValue as JsonRecord
-  root.money = safeInteger(changes.money, 0, 2_000_000_000, 'dinero')
-  root.xp = safeInteger(changes.xp, 0, 2_000_000_000, 'experiencia')
-  if (typeof changes.companyName !== 'string' || changes.companyName.length > 64) {
-    throw new Error('El nombre de la empresa puede tener como máximo 64 caracteres.')
+  if (changes.money !== integerOr(root.money, 0)) {
+    root.money = safeInteger(changes.money, 0, 2_000_000_000, 'dinero')
   }
-  root.companyName = changes.companyName
+  if (changes.xp !== integerOr(root.xp, 0)) {
+    root.xp = safeInteger(changes.xp, 0, 2_000_000_000, 'experiencia')
+  }
+  const companyName = typeof root.companyName === 'string' ? root.companyName : ''
+  if (changes.companyName !== companyName) {
+    if (typeof changes.companyName !== 'string' || changes.companyName.length > 64) {
+      throw new Error('El nombre de la empresa puede tener como máximo 64 caracteres.')
+    }
+    root.companyName = changes.companyName
+  }
 
-  const existingLocked = stringArray(root.lockedTrucks)
-  const existingUnlockedByMap = recordOfStringArrays(root.unlockedTrucks)
-  const existingNewUnlocked = stringArray(root.newUnlockedTrucks)
-  const existingUnlocked = new Set([...Object.values(existingUnlockedByMap).flat(), ...existingNewUnlocked])
+  applyTruckChanges(root, changes)
+
+  const requestedMaps = new Map(changes.maps.map(map => [map.id, map]))
+  const unlockedLevels = new Set(stringArray(root.unlockedLevels))
+  const completedLevels = new Set(stringArray(root.completedLevels))
+  for (const [id, map] of requestedMaps) {
+    if (typeof id !== 'string' || !id || id.length > 256) continue
+    if (Boolean(map.unlocked) !== unlockedLevels.has(id)) {
+      if (map.unlocked) unlockedLevels.add(id)
+      else unlockedLevels.delete(id)
+      root.unlockedLevels = [...unlockedLevels]
+    }
+    if (Boolean(map.completed) !== completedLevels.has(id)) {
+      if (map.completed) completedLevels.add(id)
+      else completedLevels.delete(id)
+      root.completedLevels = [...completedLevels]
+    }
+
+    const progress = asRecord(root.levelsProgress)
+    if (map.progress !== integerOr(progress[id], 0)) {
+      root.levelsProgress = { ...progress, [id]: safeInteger(map.progress, 0, 100, `progreso de ${id}`) }
+    }
+    const recoveryCoins = asRecord(root.recoveryCoins)
+    if (map.recoveryCoins !== integerOr(recoveryCoins[id], 0)) {
+      root.recoveryCoins = { ...recoveryCoins, [id]: safeInteger(map.recoveryCoins, -1, 9_999, `fichas de recuperación de ${id}`) }
+    }
+    const resourcesByMap = asRecord(root.fobsResources)
+    const resourceEntry = asRecord(resourcesByMap[id])
+    const storedResources = asArray(resourceEntry.resources)
+    let resources: unknown[] | undefined
+    for (const name of RESOURCE_NAMES) {
+      const { index, max, label } = RESOURCE_FIELDS[name]
+      const value = map.resources[name]
+      if (value === integerOr(storedResources[index], 0)) continue
+      resources ??= [...storedResources]
+      while (resources.length < 8) resources.push(0)
+      resources[index] = safeInteger(value, 0, max, `${label} de ${id}`)
+    }
+    if (resources) root.fobsResources = { ...resourcesByMap, [id]: { ...resourceEntry, resources } }
+  }
+  return decoded.document
+}
+
+function readTruckUnlocks(root: JsonRecord) {
+  const locked = new Set(stringArray(root.lockedTrucks))
+  const unlockedByMap = asRecord(root.unlockedTrucks)
+  const unlocked = new Set([...Object.values(unlockedByMap).flatMap(stringArray), ...stringArray(root.newUnlockedTrucks)])
+  for (const id of locked) unlocked.delete(id)
+  return { locked, unlocked, unlockedByMap }
+}
+
+function applyTruckChanges(root: JsonRecord, changes: SaveGameChanges) {
+  const { locked, unlocked, unlockedByMap } = readTruckUnlocks(root)
   const requestedTruckStates = new Map<string, boolean>()
   for (const truck of changes.trucks) {
     if (typeof truck.id !== 'string' || !truck.id || truck.id.length > 256) continue
     requestedTruckStates.set(truck.id, Boolean(truck.unlocked))
   }
-  const allTruckIds = new Set([...existingLocked, ...existingUnlocked, ...requestedTruckStates.keys()])
-  const unlockedTruckIds = [...allTruckIds].filter(id => requestedTruckStates.get(id) ?? existingUnlocked.has(id)).sort()
-  const unlockedSet = new Set(unlockedTruckIds)
-  root.lockedTrucks = [...allTruckIds].filter(id => !unlockedSet.has(id)).sort()
-
-  const mapKeys = Object.keys(existingUnlockedByMap).length > 0
-    ? Object.keys(existingUnlockedByMap)
-    : changes.maps.map(map => map.id).filter(Boolean)
-  if (mapKeys.length > 0) {
-    root.unlockedTrucks = Object.fromEntries(mapKeys.map(id => [id, unlockedTruckIds]))
+  const toUnlock = new Set<string>()
+  const toLock = new Set<string>()
+  for (const [id, enabled] of requestedTruckStates) {
+    if (enabled && !unlocked.has(id)) toUnlock.add(id)
+    if (!enabled && !locked.has(id)) toLock.add(id)
   }
-  if (Array.isArray(root.newUnlockedTrucks)) root.newUnlockedTrucks = unlockedTruckIds
+  if (!toUnlock.size && !toLock.size) return
 
-  const requestedMaps = new Map(changes.maps.map(map => [map.id, map]))
-  const existingUnlockedLevels = new Set(stringArray(root.unlockedLevels))
-  const existingCompletedLevels = new Set(stringArray(root.completedLevels))
-  for (const [id, map] of requestedMaps) {
-    if (!id || id.length > 256) continue
-    if (map.unlocked) existingUnlockedLevels.add(id)
-    else existingUnlockedLevels.delete(id)
-    if (map.completed) existingCompletedLevels.add(id)
-    else existingCompletedLevels.delete(id)
+  root.lockedTrucks = editTruckList(root.lockedTrucks, toUnlock, toLock)
+  const mapLists = Object.entries(unlockedByMap)
+  if (!mapLists.length && toUnlock.size) {
+    for (const { id } of changes.maps) {
+      if (typeof id === 'string' && id && id.length <= 256) mapLists.push([id, []])
+    }
   }
-  root.unlockedLevels = [...existingUnlockedLevels].sort()
-  root.completedLevels = [...existingCompletedLevels].sort()
+  if (mapLists.length) {
+    root.unlockedTrucks = Object.fromEntries(mapLists.map(([id, list]) => [
+      id, Array.isArray(list) ? editTruckList(list, toLock, toUnlock) : list
+    ]))
+  }
+  if (Array.isArray(root.newUnlockedTrucks)) {
+    root.newUnlockedTrucks = editTruckList(root.newUnlockedTrucks, toLock, toUnlock)
+  }
+}
 
-  const progress = numericRecord(root.levelsProgress)
-  const recoveryCoins = numericRecord(root.recoveryCoins)
-  const resourcesByMap = asRecord(root.fobsResources)
-  for (const [id, map] of requestedMaps) {
-    progress[id] = safeInteger(map.progress, 0, 100, `progreso de ${id}`)
-    recoveryCoins[id] = safeInteger(map.recoveryCoins, -1, 9_999, `fichas de recuperación de ${id}`)
-    const resourceEntry = { ...asRecord(resourcesByMap[id]) }
-    const values = numberArray(resourceEntry.resources)
-    while (values.length < 8) values.push(0)
-    values[RESOURCE_INDEX.logs] = safeInteger(map.resources.logs, 0, 999_999, `troncos de ${id}`)
-    values[RESOURCE_INDEX.steelBeams] = safeInteger(map.resources.steelBeams, 0, 999_999, `vigas de ${id}`)
-    values[RESOURCE_INDEX.concreteSlabs] = safeInteger(map.resources.concreteSlabs, 0, 9_999, `losas de ${id}`)
-    values[RESOURCE_INDEX.steelPipes] = safeInteger(map.resources.steelPipes, 0, 999_999, `tuberías de ${id}`)
-    resourceEntry.resources = values
-    resourcesByMap[id] = resourceEntry
+function editTruckList(value: unknown, remove: Set<string>, add: Set<string>) {
+  const remaining = asArray(value).filter(id => typeof id !== 'string' || !remove.has(id))
+  const present = new Set(remaining)
+  for (const id of add) {
+    if (!present.has(id)) remaining.push(id)
   }
-  root.levelsProgress = progress
-  root.recoveryCoins = recoveryCoins
-  root.fobsResources = resourcesByMap
-  return decoded.document
+  return remaining
 }
 
 function safeInteger(value: number, minimum: number, maximum: number, label: string) {
@@ -269,16 +309,11 @@ function asRecord(value: unknown): JsonRecord {
 }
 
 function stringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return asArray(value).filter((item): item is string => typeof item === 'string')
 }
 
-function numberArray(value: unknown): number[] {
-  return Array.isArray(value) ? value.map(item => typeof item === 'number' && Number.isFinite(item) ? item : 0) : []
-}
-
-function recordOfStringArrays(value: unknown): Record<string, string[]> {
-  const record = asRecord(value)
-  return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, stringArray(item)]))
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
 }
 
 function numericRecord(value: unknown): Record<string, number> {

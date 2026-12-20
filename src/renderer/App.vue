@@ -444,7 +444,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, toRaw, watch } from 'vue'
 import type { CompanyPaint, ContentEntry, ContentKind, EditableParameter, ParameterValue, SaveGameData, SaveSlotSummary, ScanResult, RoadZoneStatus, InfiniteSandStatus } from '../shared'
 import { entryInSection, vehicleFamilyKey } from '../shared'
 import { locales, translate } from './i18n'
@@ -794,18 +794,20 @@ async function loadSaveFile(filePath: string, showLoader = true) {
 
 async function saveSaveGame() {
   if (!saveDraft.value) return
+  const draft = toRaw(saveDraft.value)
   saveWriting.value = true
   try {
     const result = await window.roadcraft.writeSaveGame({
-      filePath: saveDraft.value.filePath,
-      money: saveDraft.value.money,
-      xp: saveDraft.value.xp,
-      companyName: saveDraft.value.companyName,
-      trucks: saveDraft.value.trucks,
-      maps: saveDraft.value.maps
+      filePath: draft.filePath,
+      modifiedAt: draft.modifiedAt,
+      money: draft.money,
+      xp: draft.xp,
+      companyName: draft.companyName,
+      trucks: draft.trucks,
+      maps: draft.maps
     })
     if (!result.ok) throw new Error(result.message)
-    await loadSaveFile(saveDraft.value.filePath, false)
+    await loadSaveFile(draft.filePath, false)
     showToast('success', t('saveGameSaved'))
   } catch (error) {
     showError(error)

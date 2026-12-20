@@ -22,9 +22,9 @@ const fixture: DecodedCompleteSave = {
       lockedTrucks: ['truck_locked'],
       unlockedTrucks: {
         rb_map_01_storm_preparation: ['truck_open'],
-        rb_map_02_storm_aftermath: ['truck_open']
+        rb_map_02_storm_aftermath: ['truck_other_map']
       },
-      newUnlockedTrucks: ['truck_open'],
+      newUnlockedTrucks: ['truck_new'],
       unlockedLevels: ['rb_map_01_storm_preparation'],
       completedLevels: [],
       levelsProgress: { rb_map_01_storm_preparation: 12 },
@@ -38,6 +38,7 @@ const fixture: DecodedCompleteSave = {
 }
 
 const initialFile = encodeCompleteSave(fixture, fixture.document)
+const originalRoot = fixture.document.SslValue as Record<string, unknown>
 const decoded = decodeCompleteSave(initialFile)
 const multiBlockRaw = Buffer.from(JSON.stringify(fixture.document), 'utf8')
 const multiBlockChunks = [multiBlockRaw.subarray(0, Math.floor(multiBlockRaw.length / 2)), multiBlockRaw.subarray(Math.floor(multiBlockRaw.length / 2))]
@@ -63,8 +64,32 @@ const initial = createSaveGameData(decoded, {
 
 assert.equal(initial.money, 10_000)
 assert.equal(initial.companyCustomization?.truckMaterialName,'customization_material_28')
-assert.equal(initial.trucks.length, 2)
+assert.equal(initial.trucks.length, 4)
 assert.equal(initial.maps[0]?.resources.steelPipes, 8)
+
+const moneyOnly = decodeCompleteSave(initialFile)
+const moneyOnlyDocument = applySaveGameChanges(moneyOnly, { ...initial, money: 15_000 })
+const savedMoneyOnly = decodeCompleteSave(encodeCompleteSave(moneyOnly, moneyOnlyDocument)).document
+assert.deepEqual(savedMoneyOnly, {
+  ...fixture.document,
+  SslValue: { ...originalRoot, money: 15_000 }
+}, 'Changing only money must preserve each map’s trucks and all other fields')
+
+const lockOnly = decodeCompleteSave(initialFile)
+const lockOnlyDocument = applySaveGameChanges(lockOnly, {
+  ...initial,
+  trucks: initial.trucks.map(truck => truck.id === 'truck_open' || truck.id === 'truck_new'
+    ? { ...truck, unlocked: false } : truck)
+})
+assert.deepEqual(lockOnlyDocument.SslValue, {
+  ...originalRoot,
+  lockedTrucks: ['truck_locked', 'truck_new', 'truck_open'],
+  unlockedTrucks: {
+    rb_map_01_storm_preparation: [],
+    rb_map_02_storm_aftermath: ['truck_other_map']
+  },
+  newUnlockedTrucks: []
+}, 'Locking trucks must leave the other map’s truck and settings in place')
 
 const document = applySaveGameChanges(decoded, {
   filePath: initial.filePath,
@@ -95,11 +120,17 @@ const root = verified.document.SslValue as Record<string, unknown>
 assert.equal(edited.money, 777_000)
 assert.equal(edited.xp, 888_000)
 assert.ok(edited.trucks.every(truck => truck.unlocked))
+assert.deepEqual(root.lockedTrucks, [])
+assert.deepEqual(root.unlockedTrucks, {
+  rb_map_01_storm_preparation: ['truck_open', 'truck_locked'],
+  rb_map_02_storm_aftermath: ['truck_other_map', 'truck_locked']
+})
+assert.deepEqual(root.newUnlockedTrucks, ['truck_new', 'truck_locked'])
 assert.equal(edited.maps[0]?.progress, 100)
 assert.equal(edited.maps[0]?.resources.logs, 101)
 assert.deepEqual(verified.document.untouchedTopLevel, { keep: true })
 assert.deepEqual(root.unknownGameField, { mustSurvive: true })
-assert.deepEqual(root.companyCustomization, (fixture.document.SslValue as Record<string,unknown>).companyCustomization, 'Player edits must preserve every paint field')
+assert.deepEqual(root.companyCustomization, originalRoot.companyCustomization, 'Player edits must preserve every paint field')
 assert.equal((root.fobsResources as Record<string, { untouched: string }>).rb_map_01_storm_preparation.untouched, 'yes')
 assert.equal(verified.header.readUInt32LE(8), 0x10203040)
 assert.equal(verified.header.readUInt32LE(16), 0x50607080)
