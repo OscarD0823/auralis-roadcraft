@@ -2,6 +2,10 @@
 
 [Portada](README.md) · [Documentación](docs/README.md) · [Última descarga](https://github.com/OscarD0823/auralis-roadcraft/releases/latest)
 
+## Versión actual: 0.10.8
+
+Actualiza Electron, Vite y las dependencias que usa el editor de partidas.
+
 ## Versión 0.10.7
 
 **Opciones de partida**, junto a **Arena infinita**, permite ampliar las canteras, recuperar vehículos sin gastar fichas y aplazar el bloqueo del motor por vuelco. En **Posición de los vehículos** puedes enderezar o trasladar un vehículo con RoadCraft cerrado.
@@ -18,6 +22,7 @@ Actualización Auralis con el logo original, enlaces vigentes y recuperación lo
 
 ## Notas disponibles
 
+- [0.10.8](docs/releases/0.10.8.md)
 - [0.10.7](docs/releases/0.10.7.md)
 - [0.10.5](docs/releases/0.10.5.md)
 - [0.10.4](docs/releases/0.10.4.md)
