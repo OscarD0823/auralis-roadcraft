@@ -1,7 +1,7 @@
 {
   "name": "roadcraft-studio",
   "productName": "Auralis RoadCraft Studio",
-  "version": "0.10.7",
+  "version": "0.10.8",
   "description": "Editor visual y seguro para vehículos, tráilers, convoyes logísticos y partidas de RoadCraft.",
   "main": ".vite/build/index.cjs",
   "author": {
@@ -57,19 +57,23 @@
     "yazl": "^3.3.1"
   },
   "devDependencies": {
-    "@electron-forge/cli": "^8.0.1",
-    "@electron-forge/maker-squirrel": "^8.0.1",
-    "@electron-forge/plugin-vite": "^8.0.1",
+    "@electron-forge/cli": "^8.1.2",
+    "@electron-forge/maker-squirrel": "^8.1.2",
+    "@electron-forge/plugin-vite": "^8.1.2",
     "@types/three": "^0.186.0",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
     "@vitejs/plugin-vue": "^6.0.8",
     "cross-env": "^10.1.0",
-    "electron": "^44.2.0",
+    "electron": "^44.9.1",
     "sass": "^1.104.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "vue-tsc": "^3.3.11"
+  },
+  "overrides": {
+    "glob@<14.0.6": "^14.0.6",
+    "tar@<8.0.2": "^8.0.2"
   }
 }
